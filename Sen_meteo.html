@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Météo Expert Pro</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+<style>
+body {
+    margin: 0;
+    font-family: 'Segoe UI', sans-serif;
+    background: #020617;
+    color: white;
+}
+
+/* HEADER */
+header {
+    background: rgba(0,0,0,0.7);
+    backdrop-filter: blur(10px);
+    padding: 12px;
+    text-align: center;
+    font-size: 18px;
+}
+
+/* MAP */
+#map {
+    height: 100vh;
+}
+
+/* PANEL (desktop) */
+.panel {
+    position: absolute;
+    top: 70px;
+    left: 15px;
+    width: 320px;
+    max-height: 85vh;
+    overflow-y: auto;
+    background: rgba(15,23,42,0.85);
+    backdrop-filter: blur(12px);
+    padding: 15px;
+    border-radius: 12px;
+    z-index: 1000;
+}
+
+/* INPUT */
+input, button {
+    width: 100%;
+    padding: 12px;
+    border-radius: 8px;
+    border: none;
+    margin-bottom: 10px;
+    font-size: 16px;
+}
+
+/* BUTTON */
+button {
+    background: #38bdf8;
+    cursor: pointer;
+    font-weight: bold;
+}
+
+/* CARD */
+.card {
+    background: #1e293b;
+    padding: 10px;
+    margin-top: 10px;
+    border-radius: 8px;
+}
+
+/* MOBILE VERSION */
+@media (max-width: 768px) {
+
+    header {
+        font-size: 16px;
+    }
+
+    .panel {
+        width: 100%;
+        left: 0;
+        bottom: 0;
+        top: auto;
+        border-radius: 20px 20px 0 0;
+        max-height: 50vh;
+        overflow-y: auto;
+    }
+
+    #map {
+        height: 100vh;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<header>🌍 Météo Expert Sénégal</header>
+
+<div id="map"></div>
+
+<div class="panel">
+    <input type="text" id="city" placeholder="Rechercher une ville">
+    <button onclick="searchCity()">Rechercher</button>
+
+    <button onclick="locateMe()">📍 Ma position</button>
+
+    <div class="toggle">
+        <label><input type="checkbox" checked onchange="toggleLayer(clouds)"> Nuages</label><br>
+        <label><input type="checkbox" onchange="toggleLayer(rain)"> Pluie</label><br>
+        <label><input type="checkbox" onchange="toggleLayer(temp)"> Température</label>
+    </div>
+
+    <div id="weather" class="card">Aucune donnée</div>
+    <div id="forecast" class="card"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<script>
+const API_KEY = "88c626de05fd0b974c02399301b35403";
+
+// MAP
+let map = L.map('map', { zoomControl: false })
+.setView([14.7, -17.4], 6);
+
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+// BASE
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+// WEATHER LAYERS
+let clouds = L.tileLayer(`https://tile.openweathermap.org/map/clouds_new/{z}/{x}/{y}.png?appid=${API_KEY}`, {opacity:0.5}).addTo(map);
+let rain = L.tileLayer(`https://tile.openweathermap.org/map/precipitation_new/{z}/{x}/{y}.png?appid=${API_KEY}`, {opacity:0.5});
+let temp = L.tileLayer(`https://tile.openweathermap.org/map/temp_new/{z}/{x}/{y}.png?appid=${API_KEY}`, {opacity:0.5});
+
+// RADAR
+fetch("https://api.rainviewer.com/public/weather-maps.json")
+.then(res => res.json())
+.then(data => {
+    let frame = data.radar.past.slice(-1)[0];
+    L.tileLayer(`https://tilecache.rainviewer.com${frame.path}/256/{z}/{x}/{y}/2/1_1.png`, {
+        opacity: 0.6
+    }).addTo(map);
+});
+
+// TOGGLE
+function toggleLayer(layer){
+    map.hasLayer(layer) ? map.removeLayer(layer) : map.addLayer(layer);
+}
+
+// SEARCH
+async function searchCity(){
+    let city = document.getElementById("city").value;
+
+    let res = await fetch(`https://api.openweathermap.org/data/2.5/weather?q=${city}&appid=${API_KEY}&units=metric&lang=fr`);
+    let data = await res.json();
+
+    if(data.cod !== 200){
+        alert("Ville non trouvée");
+        return;
+    }
+
+    updateMap(data.coord.lat, data.coord.lon, data);
+    getForecast(city);
+}
+
+// GEOLOC
+function locateMe(){
+    navigator.geolocation.getCurrentPosition(pos => {
+        getWeatherByCoords(pos.coords.latitude, pos.coords.longitude);
+    });
+}
+
+// WEATHER COORDS
+async function getWeatherByCoords(lat, lon){
+    let res = await fetch(`https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&appid=${API_KEY}&units=metric&lang=fr`);
+    let data = await res.json();
+
+    updateMap(lat, lon, data);
+    getForecast(data.name);
+}
+
+// UPDATE UI
+function updateMap(lat, lon, data){
+    map.setView([lat, lon], 10);
+
+    L.marker([lat, lon]).addTo(map)
+    .bindPopup(data.name)
+    .openPopup();
+
+    document.getElementById("weather").innerHTML = `
+        <b>${data.name}</b><br>
+        🌡 ${data.main.temp}°C<br>
+        💧 ${data.main.humidity}%<br>
+        🌬 ${data.wind.speed} m/s<br>
+        ☁️ ${data.weather[0].description}
+    `;
+}
+
+// FORECAST
+async function getForecast(city){
+    let res = await fetch(`https://api.openweathermap.org/data/2.5/forecast?q=${city}&appid=${API_KEY}&units=metric`);
+    let data = await res.json();
+
+    let html = "<b>Prévisions :</b><br>";
+
+    for(let i=0;i<5;i++){
+        let f = data.list[i];
+        html += `${f.dt_txt} : ${f.main.temp}°C<br>`;
+    }
+
+    document.getElementById("forecast").innerHTML = html;
+}
+</script>
+
+</body>
+</html>
